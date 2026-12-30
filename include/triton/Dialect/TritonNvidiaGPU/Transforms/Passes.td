@@ -51,7 +51,8 @@ def TritonNvidiaGPUToCLCPass : Pass<"triton-nvidia-gpu-to-clc", "mlir::ModuleOp"
     "mlir::scf::SCFDialect",
     "mlir::triton::TritonDialect",
     "mlir::triton::gpu::TritonGPUDialect",
-    "mlir::triton::nvidia_gpu::TritonNvidiaGPUDialect"
+    "mlir::triton::nvidia_gpu::TritonNvidiaGPUDialect",
+    "mlir::ub::UBDialect"
   ];
 }
 

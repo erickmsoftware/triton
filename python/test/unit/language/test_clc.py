@@ -338,3 +338,54 @@ def test_clc_ws_consan_1cta(device, fresh_knobs):
     num_tiles = max(64, num_sms * 32)
     counts = _run_clc_ws_tma_matmul(128, num_tiles * 64, 128, device, 1)
     assert torch.all(counts == 1)
+
+
+@triton.jit
+def _clc_early_return_helper(a, b, n):
+    if n > 1:
+        return a + b
+    return a - b
+
+
+@triton.jit
+def _clc_early_return_helper_kernel(x_ptr, y_ptr, out_ptr, n, BLOCK: tl.constexpr):
+    pid = tl.program_id(0)
+    offs = pid * BLOCK + tl.arange(0, BLOCK)
+    x = tl.load(x_ptr + offs)
+    y = tl.load(y_ptr + offs)
+    tl.store(out_ptr + offs, _clc_early_return_helper(x, y, n + pid))
+
+
+@requires_clc
+def test_clc_early_return_helper(device):
+    num_sms = torch.cuda.get_device_properties(device).multi_processor_count
+    grid_x = 64 * num_sms
+    block = 128
+    x = torch.randint(-1000, 1000, (grid_x * block, ), dtype=torch.int32, device=device)
+    y = torch.randint(-1000, 1000, (grid_x * block, ), dtype=torch.int32, device=device)
+    out_ref = torch.empty_like(x)
+    out_clc = torch.empty_like(x)
+    n = -grid_x // 2
+    _clc_early_return_helper_kernel[(grid_x, )](x, y, out_ref, n, BLOCK=block, num_warps=4, clc=False)
+    compiled = _clc_early_return_helper_kernel[(grid_x, )](x, y, out_clc, n, BLOCK=block, num_warps=4, clc=True)
+    assert "clusterlaunchcontrol.try_cancel" in compiled.asm["ptx"]
+    assert torch.equal(out_clc, out_ref)
+
+
+@triton.jit
+def _clc_kernel_early_return(counts_ptr):
+    pid = tl.program_id(0)
+    if pid % 2 == 0:
+        return
+    tl.atomic_add(counts_ptr + pid, 1)
+
+
+@requires_clc
+def test_clc_kernel_early_return(device):
+    num_sms = torch.cuda.get_device_properties(device).multi_processor_count
+    grid_x = 64 * num_sms
+    counts = torch.zeros(grid_x, dtype=torch.int32, device=device)
+    compiled = _clc_kernel_early_return[(grid_x, )](counts, num_warps=4, clc=True)
+    assert "clusterlaunchcontrol.try_cancel" in compiled.asm["ptx"]
+    expected = (torch.arange(grid_x, device=device) % 2 == 1).to(torch.int32)
+    assert torch.equal(counts, expected)

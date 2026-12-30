@@ -1,9 +1,13 @@
 #include <array>
 
+#include "mlir/Conversion/ControlFlowToSCF/ControlFlowToSCF.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/Dominance.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/Transforms/CFGToSCF.h"
 #include "triton/Dialect/Triton/IR/Dialect.h"
 #include "triton/Dialect/Triton/IR/Utility.h"
 #include "triton/Dialect/TritonGPU/IR/Dialect.h"
@@ -43,8 +47,17 @@ static ttg::MemDescType getResponseBufferType(MLIRContext *ctx,
                                memorySpace, /*mutableMemory=*/true);
 }
 
-static LogicalResult validateKernel(tt::FuncOp kernel) {
-  if (!kernel.getBody().hasOneBlock())
+static LogicalResult normalizeAndValidateKernel(tt::FuncOp kernel) {
+  if (!kernel.getBody().hasOneBlock()) {
+    ControlFlowToSCFTransformation converter;
+    DominanceInfo domInfo(kernel);
+    FailureOr<bool> lifted =
+        mlir::transformCFGToSCF(kernel.getBody(), converter, domInfo);
+    if (failed(lifted) || !kernel.getBody().hasOneBlock())
+      return kernel.emitError(
+          "CLC conversion requires one top-level kernel block");
+  }
+  if (!isa<tt::ReturnOp>(kernel.getBody().front().getTerminator()))
     return kernel.emitError(
         "CLC conversion requires one top-level kernel block");
   return success();
@@ -161,7 +174,7 @@ public:
         if (walk.wasInterrupted())
           return signalPassFailure();
       } else {
-        if (failed(validateKernel(func)))
+        if (failed(normalizeAndValidateKernel(func)))
           return signalPassFailure();
         convertToCLC(func);
       }

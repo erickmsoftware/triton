@@ -164,3 +164,81 @@ module attributes {"ttg.num-ctas" = 1 : i32, "ttg.num-warps" = 4 : i32, ttg.targ
     tt.return
   }
 }
+
+// -----
+
+module attributes {"ttg.num-ctas" = 1 : i32, "ttg.num-warps" = 4 : i32, ttg.target = "cuda:100"} {
+  // CHECK-LABEL: tt.func public @inlined_early_return_helper
+  tt.func public @inlined_early_return_helper(%x: !tt.ptr<i32>, %y: !tt.ptr<i32>, %out: !tt.ptr<i32>, %n: i32) {
+    // CHECK-COUNT-1: tt.get_program_id x
+    // CHECK: scf.while
+    // CHECK: ttng.clc_try_cancel_sync
+    %c1 = arith.constant 1 : i32
+    %pid = tt.get_program_id x : i32
+    %vx = tt.load %x : !tt.ptr<i32>
+    %vy = tt.load %y : !tt.ptr<i32>
+    %cond = arith.cmpi sgt, %n, %c1 : i32
+    cf.cond_br %cond, ^bb1, ^bb2
+  ^bb1:
+    %add = arith.addi %vx, %vy : i32
+    cf.br ^bb3(%add : i32)
+  ^bb2:
+    %sub = arith.subi %vx, %vy : i32
+    cf.br ^bb3(%sub : i32)
+  ^bb3(%res: i32):
+    // CHECK: scf.if
+    // CHECK: tt.store
+    %ptr = tt.addptr %out, %pid : !tt.ptr<i32>, i32
+    tt.store %ptr, %res : !tt.ptr<i32>
+    // CHECK: ttng.clc_load_result
+    // CHECK-COUNT-1: tt.return
+    tt.return
+  }
+}
+
+// -----
+
+module attributes {"ttg.num-ctas" = 1 : i32, "ttg.num-warps" = 4 : i32, ttg.target = "cuda:100"} {
+  // CHECK-LABEL: tt.func public @early_return_kernel
+  tt.func public @early_return_kernel(%out: !tt.ptr<i32>, %flag: i1) {
+    // CHECK-COUNT-1: tt.get_program_id x
+    // CHECK: scf.while
+    // CHECK: ttng.clc_try_cancel_sync
+    %pid = tt.get_program_id x : i32
+    cf.cond_br %flag, ^bb1, ^bb2
+  ^bb1:
+    tt.return
+  ^bb2:
+    // CHECK: scf.if
+    // CHECK: tt.store
+    %ptr = tt.addptr %out, %pid : !tt.ptr<i32>, i32
+    tt.store %ptr, %pid : !tt.ptr<i32>
+    // CHECK: ttng.clc_load_result
+    // CHECK-COUNT-1: tt.return
+    tt.return
+  }
+}
+
+// -----
+
+module attributes {"ttg.num-ctas" = 1 : i32, "ttg.num-warps" = 4 : i32, ttg.target = "cuda:100"} {
+  // CHECK-LABEL: tt.func public @program_id_in_branch_block
+  tt.func public @program_id_in_branch_block(%out: !tt.ptr<i32>, %cond: i1) {
+    // CHECK-COUNT-1: tt.get_program_id x
+    // CHECK: scf.while
+    // CHECK: ttng.clc_try_cancel_sync
+    cf.cond_br %cond, ^bb1, ^bb2
+  ^bb1:
+    %pid_then = tt.get_program_id x : i32
+    %ptr_then = tt.addptr %out, %pid_then : !tt.ptr<i32>, i32
+    tt.store %ptr_then, %pid_then : !tt.ptr<i32>
+    cf.br ^bb3
+  ^bb2:
+    cf.br ^bb3
+  ^bb3:
+    // CHECK: scf.if
+    // CHECK: ttng.clc_load_result
+    // CHECK-COUNT-1: tt.return
+    tt.return
+  }
+}

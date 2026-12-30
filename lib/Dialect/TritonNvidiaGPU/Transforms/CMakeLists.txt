@@ -32,5 +32,7 @@ add_triton_library(TritonNvidiaGPUTransforms
   TritonNvidiaGPUIR
   TritonInstrumentTransforms
   TritonInstrumentIR
+  MLIRControlFlowToSCF
   MLIRTransformUtils
+  MLIRUBDialect
 )
